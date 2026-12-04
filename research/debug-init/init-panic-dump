@@ -1,0 +1,45 @@
+#!/bin/busybox sh
+# Mainline v06 diagnostic init (no USB, display or UART needed).
+# Same as v05, but ends with a deliberate panic (sysrq c): the panic kmsg_dump
+# writes the whole kernel log (markers included) into the ramoops dmesg zone,
+# which v05 proved survives into Server v02.1. panic=5 then restarts
+# (PSCI returns on this TZ, then msm-poweroff drops PS_HOLD). The direct
+# devmem PS_HOLD write is kept only as a fallback.
+B=/bin/busybox
+IMEM_RR=0x0860065c
+RR_RECOVERY=0x6f656d46   # "oemF": loire S1BOOT recovery magic (msm-poweroff.c)
+PS_HOLD=0x004ab000
+log() { echo "XPERIA_MAINLINE_V06 $*" > /dev/kmsg; }
+
+$B mount -t proc proc /proc
+$B mount -t devtmpfs devtmpfs /dev
+$B mount -t sysfs sysfs /sys
+$B mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+
+$B devmem $IMEM_RR 32 $RR_RECOVERY
+log "init start; IMEM_RR readback=$($B devmem $IMEM_RR 32)"
+log "uname: $($B uname -a)"
+
+for i in $($B seq 1 45); do
+    log "t=$i uptime=$($B cut -d' ' -f1 /proc/uptime)"
+    $B sleep 1
+done
+
+log "MemTotal: $($B grep MemTotal /proc/meminfo)"
+log "udc: [$($B ls /sys/class/udc 2>&1 | $B tr '\n' ' ')]"
+log "net: [$($B ls /sys/class/net 2>&1 | $B tr '\n' ' ')]"
+log "78db000.usb driver: $($B readlink /sys/bus/platform/devices/78db000.usb/driver 2>&1)"
+if [ -r /sys/kernel/debug/devices_deferred ]; then
+    $B cat /sys/kernel/debug/devices_deferred | while IFS= read -r l; do log "deferred: $l"; done
+else
+    log "deferred: debugfs devices_deferred not available"
+fi
+log "IMEM_RR before panic=$($B devmem $IMEM_RR 32)"
+log "triggering panic via sysrq c"
+$B sync
+echo c > /proc/sysrq-trigger
+# Not reached if the panic path works.
+$B sleep 10
+log "still alive 10 s after sysrq c; dropping PS_HOLD"
+$B devmem $PS_HOLD 32 0
+while true; do $B sleep 60; done

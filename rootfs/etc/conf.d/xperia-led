@@ -1,0 +1,2 @@
+# Green brightness: AS3668 current register, 100 uA per step (10 = 1.0 mA). DT cap for green: 80.
+LED_GREEN=10

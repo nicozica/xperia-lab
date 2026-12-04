@@ -1,0 +1,26 @@
+#!/sbin/openrc-run
+# Xperia lab: switch the LCD backlight (PMI8950 WLED) fully off at boot.
+# Needs the WLED node enabled in the DT (v17+); without /sys/class/backlight/backlight it does nothing.
+# qcom-wled keeps S1's splash brightness after probe and only disables the module when the brightness changes
+# between zero and non-zero (its internal value starts at 0), so write 1 first, then 0.
+description="Turn the LCD backlight (WLED) off"
+BL=/sys/class/backlight/backlight
+
+depend() {
+    need sysfs
+}
+
+start() {
+    if [ ! -w "$BL/brightness" ]; then
+        einfo "no $BL (WLED not enabled in the DT); nothing to do"
+        return 0
+    fi
+    ebegin "Turning the backlight off (was $(cat $BL/actual_brightness))"
+    echo 1 > "$BL/brightness" && echo 0 > "$BL/brightness"
+    [ "$(cat $BL/actual_brightness)" = 0 ]
+    eend $? "actual_brightness is not 0"
+}
+
+stop() {
+    return 0
+}

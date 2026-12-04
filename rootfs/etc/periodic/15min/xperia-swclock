@@ -1,0 +1,6 @@
+#!/bin/sh
+# Xperia lab: keep the swclock reference fresh. OpenRC's swclock sets the boot-time clock to the
+# mtime of this file and only updates it on a clean shutdown; resets via to-recovery/PS_HOLD skip that.
+# Only touch it when the clock is plausibly synced (year >= 2026), so a 1970/stale clock never moves it back.
+[ "$(date -u +%Y)" -ge 2026 ] || exit 0
+touch /var/lib/misc/openrc-shutdowntime

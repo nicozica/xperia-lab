@@ -1,0 +1,25 @@
+# APKBUILD used by Xperia Lab to package Quickshell 0.3.1 for Alpine aarch64 (2026-12-02).
+# It does not build from source: package() copies a staged install from /work/quickshell-stage
+# (cmake --install with DESTDIR). See docs/quickshell.md for the build recipe.
+# The Qt packages are pinned to the exact version Quickshell was built against, because
+# Quickshell uses private Qt APIs and must be rebuilt for every Qt release.
+# Quickshell itself is LGPL-3.0; this file only packages it.
+pkgname=quickshell
+pkgver=0.3.1
+pkgrel=0
+pkgdesc="Quickshell for Xperia Lab"
+url="https://quickshell.org/"
+arch="aarch64"
+license="LGPL-3.0-only"
+depends="qt6-qtbase=6.11.1-r0 qt6-qtbase-wayland=6.11.1-r0 qt6-qtdeclarative=6.11.1-r0 qt6-qtwayland=6.11.1-r0 qt6-qtsvg"
+options="!check"
+builddir="$srcdir"
+
+build() {
+    :
+}
+
+package() {
+    mkdir -p "$pkgdir"
+    cp -a /work/quickshell-stage/. "$pkgdir/"
+}

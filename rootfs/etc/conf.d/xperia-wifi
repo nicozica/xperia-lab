@@ -1,0 +1,10 @@
+# Static Wi-Fi address for /opt/xperia/wifi-up (read by the script itself).
+# Pick an address OUTSIDE your router's DHCP pool. wifi-up refuses to assign it
+# if another host answers an ARP probe for it.
+# The values below are documentation addresses (RFC 5737): replace them.
+WIFI_ADDR=192.0.2.89
+WIFI_PREFIX=24
+WIFI_GW=192.0.2.1
+# DNS servers written to /etc/resolv.conf. WIFI_DNS1 defaults to the gateway.
+#WIFI_DNS1=192.0.2.1
+#WIFI_DNS2=1.1.1.1

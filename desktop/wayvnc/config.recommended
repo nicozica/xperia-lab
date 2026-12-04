@@ -1,0 +1,20 @@
+# RECOMMENDED for new installations. NOT tested on the Xperia Lab phone.
+# Install as ~/.config/wayvnc/config.
+#
+# - Listens on localhost only. Connect through an SSH tunnel from your computer:
+#       ssh -L 5900:localhost:5900 user@phone      then point the VNC client at localhost:5900
+# - Keeps authentication on, because with Tailscale in userspace mode every tailnet peer can
+#   reach localhost services (docs/security.md).
+# - Uses RSA-AES (encrypted, trust on first use) instead of the legacy compatibility options.
+#   Create the key once, as described in the WayVNC README:
+#       ssh-keygen -m pem -f ~/.config/wayvnc/rsa_key.pem -t rsa -N ""
+#   Your VNC client must support the RSA-AES security type.
+# Replace the username and password placeholders. Keep this file mode 600.
+use_relative_paths=true
+address=127.0.0.1
+port=5900
+enable_auth=true
+username=<VNC_USER>
+password=<VNC_PASSWORD>
+rsa_private_key_file=rsa_key.pem
+xkb_layout=es

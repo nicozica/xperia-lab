@@ -1,0 +1,134 @@
+#!/bin/sh
+# Battery watchdog v2 for the Xperia lab (Alpine on mainline 7.2.3-msm8956-v2).
+# Every INTERVAL seconds it reads the fuel gauge (qcom-battery) and the charger (qcom-smbchg-usb), logs one line,
+# and sends the phone to Server v02.1 (legacy kernel with Sony's full JEITA/thermal charging control) through
+# /opt/xperia/to-recovery when any of these holds for CONFIRM consecutive readings:
+#   - battery voltage > 4.35 V          (Alpine float is 4.10 V; Server v02.1 charges to 4.30 V, so 4.29-4.30 V
+#                                         after a recovery visit is normal and must NOT trip)
+#   - battery temperature > 45.0 C      (Sony legacy "warm" point)
+#   - battery temperature < 10.0 C while charging (Sony legacy "cool" point)
+#   - voltage or temperature missing / non-numeric / implausible (each sensor validated on its own)
+# Charging = current_now > +50 mA. Mainline convention (measured 2026-11-28): + = charging (+434 mA),
+# - = discharging (-255 mA). If the current is unreadable while cold, the watchdog assumes charging when
+# USB is online or its state is unreadable (fail-safe).
+# Hardware JEITA was seen active, but its charger part is OTP/retained state: this script does not rely on it.
+# If to-recovery returns (the reset failed), the watchdog never exits: it logs CRITICAL to stdout, syslog and
+# /dev/kmsg and retries every RETRY_DELAY seconds.
+#
+# Overrides (tests on the build host only; the OpenRC service sets none of them):
+#   BAT USB TO_RECOVERY KMSG LOGGER SLEEP INTERVAL RETRY_DELAY CONFIRM STALE_N MAX_LOOPS MAX_RETRIES
+
+BAT=${BAT:-/sys/class/power_supply/qcom-battery}
+USB=${USB:-/sys/class/power_supply/qcom-smbchg-usb}
+TO_RECOVERY=${TO_RECOVERY:-/opt/xperia/to-recovery}
+KMSG=${KMSG:-/dev/kmsg}
+LOGGER=${LOGGER:-logger}
+SLEEP=${SLEEP:-sleep}
+INTERVAL=${INTERVAL:-30}        # s between readings
+RETRY_DELAY=${RETRY_DELAY:-10}  # s between to-recovery attempts after a failed reset
+CONFIRM=${CONFIRM:-2}           # consecutive bad readings before a trip
+STALE_N=${STALE_N:-60}          # identical v/i/t readings in a row before a "stale sensor" warning (60 x 30 s = 30 min)
+MAX_LOOPS=${MAX_LOOPS:-0}       # 0 = run forever (tests set a limit)
+MAX_RETRIES=${MAX_RETRIES:-0}   # 0 = retry forever (tests set a limit)
+
+VMAX=4350000      # uV
+TMAX=450          # 0.1 C
+TMIN_CHG=100      # 0.1 C
+ICHG=50000        # uA; above this = actually charging
+# Plausibility ranges: a value outside is treated like a missing value.
+V_LO=2500000; V_HI=4600000      # uV
+T_LO=-200;    T_HI=800          # 0.1 C
+I_LO=-5000000; I_HI=5000000     # uA
+
+ts() { date -u '+%F %T'; }
+
+log() {
+    echo "$(ts) $*"
+    $LOGGER -t xperia-battery "$*" 2>/dev/null
+}
+
+critical() {
+    log "CRITICAL: $*"
+    echo "xperia-battery: CRITICAL: $*" >> "$KMSG" 2>/dev/null
+}
+
+# read_int FILE MIN MAX -> prints the integer and returns 0, or prints the raw value and returns 1.
+read_int() {
+    _r=$(cat "$1" 2>/dev/null)
+    echo "$_r"
+    case "$_r" in
+        ''|-|*[!0-9-]*|?*-*) return 1 ;;
+    esac
+    # Reject absurdly long strings before arithmetic (shell integer overflow).
+    [ ${#_r} -le 9 ] || return 1
+    [ "$_r" -ge "$2" ] && [ "$_r" -le "$3" ]
+}
+
+trip() {
+    critical "TRIP: $*; calling $TO_RECOVERY"
+    $SLEEP 2
+    n=0
+    while true; do
+        "$TO_RECOVERY"
+        rc=$?
+        # Only reached if the reset did not happen.
+        n=$((n + 1))
+        critical "to-recovery returned (rc=$rc, attempt $n) - phone NOT reset; trip reason: $*"
+        if [ "$MAX_RETRIES" -gt 0 ] && [ $n -ge "$MAX_RETRIES" ]; then
+            exit 3
+        fi
+        $SLEEP "$RETRY_DELAY"
+    done
+}
+
+# counters: consecutive bad readings per condition
+c_vbad=0; c_tbad=0; c_vhi=0; c_thi=0; c_cold=0
+stale=0; last=""; loops=0
+
+log "start: VMAX=$VMAX uV TMAX=$TMAX TMIN_CHG=$TMIN_CHG (0.1 C) ICHG=+$ICHG uA confirm=$CONFIRM interval=${INTERVAL}s bat=$BAT usb=$USB"
+
+while true; do
+    v=$(read_int "$BAT/voltage_now" $V_LO $V_HI); v_ok=$?
+    t=$(read_int "$BAT/temp" $T_LO $T_HI); t_ok=$?
+    i=$(read_int "$BAT/current_now" $I_LO $I_HI); i_ok=$?
+    online=$(cat "$USB/online" 2>/dev/null)
+    st=$(cat "$BAT/status" 2>/dev/null); cap=$(cat "$BAT/capacity" 2>/dev/null); cst=$(cat "$USB/status" 2>/dev/null)
+    echo "$(ts) v=$v t=$t cap=$cap i=$i st=$st chg=$cst online=$online"
+
+    # 1. sensor validity, each critical sensor on its own
+    if [ $v_ok -eq 0 ]; then c_vbad=0; else c_vbad=$((c_vbad + 1)); log "WARN: voltage invalid ('$v'), $c_vbad/$CONFIRM"; fi
+    if [ $t_ok -eq 0 ]; then c_tbad=0; else c_tbad=$((c_tbad + 1)); log "WARN: temperature invalid ('$t'), $c_tbad/$CONFIRM"; fi
+    [ $i_ok -eq 0 ] || log "WARN: current invalid ('$i')"
+    [ $c_vbad -ge "$CONFIRM" ] && trip "battery voltage missing/invalid ('$v') for $c_vbad readings"
+    [ $c_tbad -ge "$CONFIRM" ] && trip "battery temperature missing/invalid ('$t') for $c_tbad readings"
+
+    # 2. over-voltage
+    if [ $v_ok -eq 0 ] && [ "$v" -gt $VMAX ]; then c_vhi=$((c_vhi + 1)); else c_vhi=0; fi
+    [ $c_vhi -ge "$CONFIRM" ] && trip "battery voltage $v uV > $VMAX for $c_vhi readings"
+
+    # 3. over-temperature
+    if [ $t_ok -eq 0 ] && [ "$t" -gt $TMAX ]; then c_thi=$((c_thi + 1)); else c_thi=0; fi
+    [ $c_thi -ge "$CONFIRM" ] && trip "battery temperature $t > $TMAX (0.1 C) for $c_thi readings"
+
+    # 4. charging while cold (decided on the measured current; status labels are unreliable under BAT_OV)
+    cold_chg=0
+    if [ $t_ok -eq 0 ] && [ "$t" -lt $TMIN_CHG ]; then
+        if [ $i_ok -eq 0 ]; then
+            [ "$i" -gt $ICHG ] && cold_chg=1
+        else
+            # current unknown: assume charging unless USB is reported offline
+            [ "$online" = 0 ] || cold_chg=1
+        fi
+    fi
+    if [ $cold_chg -eq 1 ]; then c_cold=$((c_cold + 1)); else c_cold=0; fi
+    [ $c_cold -ge "$CONFIRM" ] && trip "charging (i='$i' uA, online='$online') at battery temperature $t < $TMIN_CHG (0.1 C) for $c_cold readings"
+
+    # 5. stale sensor warning (no trip): identical v/i/t for STALE_N readings
+    cur="$v/$i/$t"
+    if [ "$cur" = "$last" ]; then stale=$((stale + 1)); else stale=0; last=$cur; fi
+    [ $stale -eq "$STALE_N" ] && log "WARN: v/i/t unchanged ($cur) for $STALE_N readings - fuel gauge may be stuck"
+
+    loops=$((loops + 1))
+    if [ "$MAX_LOOPS" -gt 0 ] && [ $loops -ge "$MAX_LOOPS" ]; then exit 0; fi
+    $SLEEP "$INTERVAL"
+done

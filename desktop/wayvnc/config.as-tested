@@ -1,0 +1,16 @@
+# HISTORICAL: the WayVNC configuration that ran on the Xperia Lab phone (wayvnc 0.10.0),
+# kept as documentation. Do not use it for new installations; use config.recommended instead.
+#
+# relax_encryption + allow_broken_crypto allow legacy (DES) VNC authentication with NO session
+# encryption: screen contents and keystrokes cross the network in clear text. See docs/security.md.
+#
+# The address and credentials were deliberately left out when the configuration was collected.
+# WayVNC listened on the phone's LAN address; <PHONE_LAN_ADDRESS> is a placeholder, and this file
+# is not valid until it is replaced. wayvnc(1) also requires password= with enable_auth=true;
+# the project's credential lines are not included.
+address=<PHONE_LAN_ADDRESS>
+port=5900
+enable_auth=true
+relax_encryption=true
+allow_broken_crypto=true
+xkb_layout=es

@@ -1,0 +1,46 @@
+#!/bin/sh
+
+if pgrep -x sway >/dev/null; then
+    echo "Desktop already running"
+    exit 1
+fi
+
+exec dbus-run-session -- sh <<'SESSION'
+mkdir -p "$HOME/.runtime"
+chmod 700 "$HOME/.runtime"
+
+export XDG_RUNTIME_DIR="$(mktemp -d "$HOME/.runtime/desktop.XXXXXX")"
+export XDG_CURRENT_DESKTOP=sway
+export WLR_BACKENDS=headless
+export WLR_LIBINPUT_NO_DEVICES=1
+export WLR_RENDERER=pixman
+export QT_QPA_PLATFORM=wayland
+export QT_QUICK_BACKEND=software
+export XDG_SESSION_TYPE=wayland
+export SAL_USE_VCLPLUGIN=gtk3
+export QS_ICON_THEME=Papirus-Dark
+
+sway -c "$HOME/.config/sway/xperia.conf" &
+SWAY_PID=$!
+
+trap 'kill "$SWAY_PID" ${QS_PID:-} 2>/dev/null || true' EXIT
+trap 'exit 130' INT TERM
+
+sleep 3
+
+export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$SWAY_PID.sock"
+
+SOCKET=$(find "$XDG_RUNTIME_DIR" -type s -name 'wayland-*' | head -n 1)
+
+if [ -z "$SOCKET" ] || [ ! -S "$SWAYSOCK" ]; then
+    echo "ERROR: Sway session not available"
+    exit 1
+fi
+
+export WAYLAND_DISPLAY="${SOCKET##*/}"
+
+quickshell -p "$HOME/src/claudito-shell/.config/alpine-dotfiles/quickshell/sway-bar/shell.qml" &
+QS_PID=$!
+
+wayvnc -v -f 15 -o HEADLESS-1
+SESSION

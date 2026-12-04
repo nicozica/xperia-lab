@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# Xperia lab: battery watchdog v2 (software limits, independent of hardware JEITA: the PMIC JEITA settings were
+# seen active on 2026-11-28, but the charger part is OTP/retained state and mainline smbchg does not program it).
+# supervise-daemon restarts the watchdog if it ever dies.
+description="Battery watchdog: sends the phone to Server v02.1 on unsafe battery state"
+supervisor=supervise-daemon
+command="/opt/xperia/battery-watch"
+pidfile="/run/xperia-battery.pid"
+respawn_delay=5
+respawn_max=0
+output_log="/var/log/xperia-battery.log"
+error_log="/var/log/xperia-battery.log"
+
+depend() {
+    use logger
+    after localmount
+}

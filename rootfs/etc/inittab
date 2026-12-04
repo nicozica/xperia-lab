@@ -1,0 +1,10 @@
+# /etc/inittab for Xperia Lab (suzu), v15d: OpenRC as PID 1 (busybox init).
+# No display/VT: no getty lines. Access is ssh over usb0 / wlan0.
+# No OpenRC shutdown runlevel. reboot/poweroff/halt are wrappers around /opt/xperia/xperia-reset.
+# If init itself is asked to shut down (signal to PID 1), xperia-reset runs as the shutdown action and drops
+# PS_HOLD before busybox init could reach its kernel reboot() (PSCI → S1 service mode).
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+::ctrlaltdel:/sbin/reboot
+::shutdown:/opt/xperia/xperia-reset reboot

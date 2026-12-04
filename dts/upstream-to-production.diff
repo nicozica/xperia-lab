@@ -1,0 +1,329 @@
+Xperia Lab: device tree changes from upstream suzu to the production DTB (image v18b).
+
+This is a diff between two dtc 1.7.2 decompilations: the upstream DTB built from
+msm8956-mainline v7.2.3-r0 (msm8956-sony-xperia-loire-suzu.dtb) and the production DTS.
+Apply it with dts/make-dtb.sh. The Wi-Fi local-mac-address is a placeholder.
+
+The context lines come from Linux kernel device tree sources:
+  msm8976.dtsi, msm8956.dtsi, msm8956-sony-xperia-loire.dtsi,
+  msm8956-sony-xperia-loire-suzu.dts, pm8950.dtsi
+    SPDX-License-Identifier: BSD-3-Clause
+    Copyright (c) 2016-2022, AngeloGioacchino Del Regno (and contributors)
+  pmi8950.dtsi
+    SPDX-License-Identifier: GPL-2.0
+    Copyright (c) 2019, AngeloGioacchino Del Regno
+See LICENSING.md.
+
+--- a/suzu-upstream.dts
++++ b/suzu-xperia-lab.dts
+@@ -600,12 +600,13 @@
+ 
+ 		ramoops@57f00000 {
+ 			compatible = "ramoops";
++			no-map;
+ 			reg = <0x00 0x57f00000 0x00 0x100000>;
+ 			record-size = <0x20000>;
+ 			console-size = <0x40000>;
+ 			ftrace-size = <0x20000>;
+ 			pmsg-size = <0x20000>;
+-			ecc-size = <0x10>;
++			ecc-size = <0x00>;
+ 		};
+ 	};
+ 
+@@ -917,6 +918,77 @@
+ 			gpio-reserved-ranges = <0x00 0x04>;
+ 			phandle = <0x39>;
+ 
++			/* WIFI: SDC3 pins, from twrp-live.dts pmx_sdc3_{clk,cmd,data} (gpio44 clk, gpio43 cmd, gpio39-42 data) */
++			sdc3-default-state {
++				phandle = <0x7e>;
++
++				clk-pins {
++					pins = "gpio44";
++					function = "sdc3";
++					drive-strength = <0x10>;
++					bias-disable;
++				};
++
++				cmd-pins {
++					pins = "gpio43";
++					function = "sdc3";
++					drive-strength = <0x0a>;
++					bias-pull-up;
++				};
++
++				data-pins {
++					pins = "gpio39", "gpio40", "gpio41", "gpio42";
++					function = "sdc3";
++					drive-strength = <0x0a>;
++					bias-pull-up;
++				};
++			};
++
++			sdc3-sleep-state {
++				phandle = <0x7f>;
++
++				clk-pins {
++					pins = "gpio44";
++					function = "sdc3";
++					drive-strength = <0x02>;
++					bias-disable;
++				};
++
++				cmd-pins {
++					pins = "gpio43";
++					function = "sdc3";
++					drive-strength = <0x02>;
++					bias-pull-up;
++				};
++
++				data-pins {
++					pins = "gpio39", "gpio40", "gpio41", "gpio42";
++					function = "sdc3";
++					drive-strength = <0x02>;
++					bias-pull-up;
++				};
++			};
++
++			/* WIFI: WL_REG_ON = gpio48 (legacy bcmdhd_wlan gpios[0], msm_gpio_48_def output-high).
++			   Level is driven by mmc-pwrseq-simple; this state only sets mux/bias/drive. */
++			wlan-en-state {
++				pins = "gpio48";
++				function = "gpio";
++				drive-strength = <0x02>;
++				bias-disable;
++				phandle = <0x80>;
++			};
++
++			/* WIFI: WL_HOST_WAKE = gpio45 (legacy bcmdhd_wlan gpios[1], msm_gpio_45_def input pull-down). Stage B (OOB) only. */
++			wlan-hostwake-state {
++				pins = "gpio45";
++				function = "gpio";
++				drive-strength = <0x02>;
++				bias-pull-down;
++				input-enable;
++				phandle = <0x81>;
++			};
++
+ 			spi0-default-state {
+ 				phandle = <0x57>;
+ 
+@@ -1557,13 +1629,13 @@
+ 
+ 					channel@5 {
+ 						reg = <0x05>;
+-						qcom,pre-scaling = <0x01 0x01>;
++						qcom,pre-scaling = <0x01 0x03>;
+ 						label = "vcoin";
+ 					};
+ 
+ 					channel@7 {
+ 						reg = <0x07>;
+-						qcom,pre-scaling = <0x01 0x01>;
++						qcom,pre-scaling = <0x01 0x03>;
+ 						label = "vph_pwr";
+ 					};
+ 
+@@ -1669,6 +1741,21 @@
+ 					interrupt-controller;
+ 					#interrupt-cells = <0x02>;
+ 					phandle = <0x4f>;
++
++					/* WIFI: from twrp-live.dts pm8950_gpio_2 (somc_pinctrl_pmic), register-equivalent.
++					   HYPOTHESIS: func1 = SLEEP_CLK output = BCM43455 LPO (32.768 kHz). */
++					wlan-sleep-clk-state {
++						pins = "gpio2";
++						function = "func1";
++						output-high;
++						bias-disable;
++						power-source = <0x00>;
++						/* Legacy DT says <1>, but legacy 4.9 writes it raw (field=1=LOW). Mainline maps
++						   <3> (PMIC_GPIO_STRENGTH_LOW) to field 1: same register as legacy.
++						   See docs/device-tree.md in Xperia Lab. */
++						qcom,drive-strength = <0x03>;
++						phandle = <0x82>;
++					};
+ 				};
+ 			};
+ 
+@@ -1779,7 +1866,9 @@
+ 					interrupts = <0x02 0x10 0x00 0x03 0x02 0x10 0x01 0x03 0x02 0x10 0x02 0x03 0x02 0x10 0x03 0x03 0x02 0x10 0x04 0x03 0x02 0x10 0x05 0x03 0x02 0x10 0x06 0x03 0x02 0x10 0x07 0x03 0x02 0x11 0x00 0x03 0x02 0x11 0x01 0x03 0x02 0x11 0x03 0x03 0x02 0x12 0x00 0x03 0x02 0x12 0x01 0x03 0x02 0x12 0x02 0x03 0x02 0x12 0x03 0x03 0x02 0x12 0x04 0x03 0x02 0x12 0x05 0x03 0x02 0x12 0x06 0x03 0x02 0x12 0x07 0x03 0x02 0x13 0x00 0x03 0x02 0x13 0x01 0x03 0x02 0x13 0x02 0x03 0x02 0x13 0x05 0x03 0x02 0x14 0x00 0x03 0x02 0x14 0x01 0x03 0x02 0x16 0x00 0x03 0x02 0x16 0x01 0x03 0x02 0x16 0x02 0x03 0x02 0x16 0x03 0x03 0x02 0x16 0x04 0x03 0x02 0x16 0x05 0x03>;
+ 					interrupt-names = "chg-error", "chg-inhibit", "chg-prechg-sft", "chg-complete-chg-sft", "chg-p2f-thr", "chg-rechg-thr", "chg-taper-thr", "chg-tcc-thr", "otg-fail", "otg-oc", "usbid-change", "batt-hot", "batt-warm", "batt-cold", "batt-cool", "batt-ov", "batt-low", "batt-missing", "batt-term-missing", "usbin-uv", "usbin-ov", "usbin-src-det", "aicl-done", "dcin-uv", "dcin-ov", "power-ok", "temp-shutdown", "wdog-timeout", "flash-fail", "otst2", "otst3";
+ 					smbchg-lite;
+-					status = "disabled";
++					monitored-battery = <0x7c>;
++					status = "okay";
++					phandle = <0x7d>;
+ 
+ 					otg-vbus {
+ 					};
+@@ -1790,6 +1879,8 @@
+ 					reg = <0x4000>;
+ 					interrupts = <0x02 0x40 0x04 0x01 0x02 0x44 0x00 0x03>;
+ 					interrupt-names = "soc-delta", "mem-avail";
++					monitored-battery = <0x7c>;
++					power-supplies = <0x7d>;
+ 					status = "okay";
+ 				};
+ 			};
+@@ -1826,7 +1917,14 @@
+ 					interrupts = <0x03 0xd8 0x01 0x01 0x03 0xd8 0x02 0x01>;
+ 					interrupt-names = "ovp", "short";
+ 					label = "backlight";
+-					status = "disabled";
++					/* Xperia lab v17: values match the live S1/legacy registers (register gate 2026-11-28); no qcom,external-pfet (would write TEST1). */
++					qcom,num-strings = <3>;
++					qcom,current-limit-microamp = <20000>;
++					qcom,current-boost-limit = <450>;
++					qcom,ovp-millivolt = <29500>;
++					qcom,switching-freq = <800>;
++					default-brightness = <0>;
++					status = "okay";
+ 				};
+ 			};
+ 		};
+@@ -1960,6 +2058,7 @@
+ 			phy_type = "ulpi";
+ 			phy-names = "usb-phy";
+ 			phys = <0x5c>;
++			extcon = <0x7b 0x00>;
+ 			status = "okay";
+ 			#reset-cells = <0x01>;
+ 
+@@ -1973,6 +2072,9 @@
+ 					resets = <0x13 0x02 0x13 0x03>;
+ 					reset-names = "phy", "por";
+ 					qcom,init-seq = [00 73 00 00 00 01 00 00 00 38 00 00 00 02 00 00 00 1b];
++					v1p8-supply = <0x1e>;
++					v3p3-supply = <0x1f>;
++					extcon = <0x7b>;
+ 					phandle = <0x5c>;
+ 				};
+ 			};
+@@ -1986,7 +2088,32 @@
+ 			interrupt-names = "hc_irq", "pwr_irq";
+ 			clocks = <0x13 0x5e 0x13 0x5f 0x1c 0x00>;
+ 			clock-names = "iface", "core", "xo";
+-			status = "disabled";
++			status = "okay";
++			/* WIFI: BCM43455 on SDIO */
++			bus-width = <0x04>;
++			non-removable;
++			keep-power-in-suspend;
++			/* Stage A: high speed 50 MHz, no UHS (mask caps_1 SDR50|SDR104|DDR50). Stage C may lift this. */
++			max-frequency = <0x2faf080>;
++			sdhci-caps-mask = <0x07 0x00>;
++			vmmc-supply = <0x84>;
++			vqmmc-supply = <0x53>;
++			mmc-pwrseq = <0x83>;
++			pinctrl-names = "default", "sleep";
++			pinctrl-0 = <0x7e>;
++			pinctrl-1 = <0x7f>;
++			#address-cells = <0x01>;
++			#size-cells = <0x00>;
++
++			wifi@1 {
++				compatible = "brcm,bcm4329-fmac";
++				reg = <0x01>;
++				/* NVRAM macaddr is the Broadcom placeholder 00:90:4c:..; use a fixed locally administered MAC (choose your own) */
++				local-mac-address = [02 00 00 00 00 10];
++				/* Stage B (OOB host-wake on gpio45), not in stage A:
++				   interrupt-parent = <0x39>; interrupts = <0x2d 0x04>; interrupt-names = "host-wake";
++				   pinctrl-names = "default"; pinctrl-0 = <0x81>; */
++			};
+ 		};
+ 
+ 		dma-controller@7ac4000 {
+@@ -2026,7 +2153,35 @@
+ 			pinctrl-1 = <0x5f>;
+ 			#address-cells = <0x01>;
+ 			#size-cells = <0x00>;
+-			status = "disabled";
++			status = "okay";
++
++			led-controller@42 {
++				compatible = "ams,as3668";
++				reg = <0x42>;
++				#address-cells = <0x01>;
++				#size-cells = <0x00>;
++
++				led@0 {
++					reg = <0x00>;
++					color = <0x03>;
++					function = "status";
++					max-brightness = <0x78>;
++				};
++
++				led@1 {
++					reg = <0x01>;
++					color = <0x01>;
++					function = "status";
++					max-brightness = <0x32>;
++				};
++
++				led@2 {
++					reg = <0x02>;
++					color = <0x02>;
++					function = "status";
++					max-brightness = <0x50>;
++				};
++			};
+ 		};
+ 
+ 		i2c@7af8000 {
+@@ -2573,6 +2728,29 @@
+ 		clock-frequency = <0x124f800>;
+ 	};
+ 
++	/* WIFI: WL_REG_ON sequencing. pwrseq-simple holds reset (gpio48 low) until the host powers the slot,
++	   then releases it (gpio48 high, as in legacy). Also applies the PMIC sleep-clock state. */
++	wlan-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <0x39 0x30 0x01>;
++		post-power-on-delay-ms = <0x32>;
++		pinctrl-names = "default";
++		pinctrl-0 = <0x80 0x82>;
++		phandle = <0x83>;
++	};
++
++	/* WIFI: nominal description of the BCM43455 VBAT (hypothesis: fed from VPH_PWR, not switchable;
++	   legacy DT has no WLAN power rail). No GPIO, controls nothing; it only gives the MMC core a
++	   3.3 V OCR mask the SDIO card accepts (Sony shinano mainline pattern). */
++	wlan-vbat-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "wlan-vbat";
++		regulator-min-microvolt = <0x325aa0>;
++		regulator-max-microvolt = <0x325aa0>;
++		regulator-always-on;
++		phandle = <0x84>;
++	};
++
+ 	aliases {
+ 		mmc0 = "/soc@0/mmc@7824900";
+ 		mmc1 = "/soc@0/mmc@7864900";
+@@ -2580,6 +2758,24 @@
+ 		serial0 = "/soc@0/serial@7af0000";
+ 	};
+ 
++	battery {
++		compatible = "simple-battery";
++		/* Xperia X 2620 mAh (Sony spec; legacy battery-data profile is stripped by S1) */
++		charge-full-design-microamp-hours = <2620000>;
++		/* conservative: Sony legacy fast charge is 1850 mA */
++		constant-charge-current-max-microamp = <1000000>;
++		charge-term-current-microamp = <100000>;
++		voltage-min-design-microvolt = <3200000>;
++		/* 24/7 server cap: float 4.10 V (Sony legacy float 4.30 V); smbchg programs vfloat from this */
++		voltage-max-design-microvolt = <4100000>;
++		phandle = <0x7c>;
++	};
++
++	extcon-usb-dummy {
++		compatible = "linux,extcon-usb-dummy";
++		phandle = <0x7b>;
++	};
++
+ 	regulator-usbphy-1p2 {
+ 		compatible = "regulator-fixed";
+ 		regulator-name = "usbphy-1p2";

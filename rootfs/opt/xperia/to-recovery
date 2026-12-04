@@ -1,0 +1,7 @@
+#!/opt/xperia/busybox sh
+# Return to Server v02.1 (FOTAKernel): sync, arm S1 recovery magic, drop PS_HOLD.
+B=/opt/xperia/busybox
+$B sync
+$B mount -o remount,ro / 2>/dev/null
+$B devmem 0x0860065c 32 0x6f656d46
+$B devmem 0x004ab000 32 0

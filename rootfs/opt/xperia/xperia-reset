@@ -1,0 +1,62 @@
+#!/opt/xperia/busybox sh
+# Xperia lab: reboot/poweroff/halt for Alpine on mainline (v15d).
+# Runs the proven /opt/xperia/to-recovery sequence directly: no OpenRC shutdown runlevel, and never the
+# busybox-init/kernel reboot() path (which goes through PSCI SYSTEM_RESET and landed in S1 service mode).
+#   1. stop sshd, Wi-Fi (wpa_supplicant), syslogd/klogd (so / can be remounted read-only)
+#   2. save the swclock reference (/var/lib/misc/openrc-shutdowntime), if the clock is plausible
+#   3. sync; remount / read-only (fallback: sysrq u = emergency remount ro)
+#   4. IMEM restart_reason 0x0860065c  <- reason
+#   5. PS_HOLD 0x004ab000 <- 0   (registers verified in twrp-live.dts and both kernels' sources; = to-recovery)
+# Reason: 0x77665501 ("normal" → boot partition) ONLY for mode "reboot" with xperia.bootflashed=1 on the kernel
+# cmdline (set only in the production/flash image). Everything else, incl. poweroff/halt: 0x6f656d46 (oemF →
+# recovery, Server v02.1), so a reboot never starts Android over the Alpine userdata while boot holds Android.
+# Usage: xperia-reset {reboot|poweroff|halt|reboot-recovery}  (no argument = reboot)
+# Tests only: XPERIA_DRYRUN=1 prints the steps; XPERIA_CMDLINE overrides /proc/cmdline.
+B=/opt/xperia/busybox
+IMEM_RR=0x0860065c
+PS_HOLD=0x004ab000
+RR_RECOVERY=0x6f656d46
+RR_NORMAL=0x77665501
+CMDLINE=${XPERIA_CMDLINE:-/proc/cmdline}
+SWCLOCK=/var/lib/misc/openrc-shutdowntime
+mode=${1:-reboot}
+
+case "$mode" in
+    reboot)
+        if $B grep -qw 'xperia.bootflashed=1' "$CMDLINE" 2>/dev/null; then magic=$RR_NORMAL; else magic=$RR_RECOVERY; fi ;;
+    poweroff|halt|reboot-recovery) magic=$RR_RECOVERY ;;
+    *) echo "usage: $0 {reboot|poweroff|halt|reboot-recovery}" >&2; exit 2 ;;
+esac
+
+run() {
+    if [ "${XPERIA_DRYRUN:-0}" = 1 ]; then echo "DRYRUN: $*"; else "$@"; fi
+}
+
+msg="xperia-reset: mode=$mode magic=$magic"
+echo "$msg"
+run sh -c "echo '$msg' > /dev/kmsg" 2>/dev/null
+run logger -t xperia-reset "$msg" 2>/dev/null
+
+# 1. stop network daemons and logging (no OpenRC runlevel change; plain signals)
+run $B killall -q sshd wpa_supplicant ntpd crond 2>/dev/null
+run $B killall -q syslogd klogd 2>/dev/null
+run $B sleep 1
+
+# 2. swclock reference (OpenRC swclock sets the boot clock to this file's mtime)
+if [ "$($B date -u +%Y)" -ge 2026 ]; then run $B touch "$SWCLOCK"; fi
+
+# 3. flush and make / read-only
+run $B sync
+if ! run $B mount -o remount,ro / 2>/dev/null; then
+    run sh -c 'echo s > /proc/sysrq-trigger; echo u > /proc/sysrq-trigger'
+    run $B sleep 2
+fi
+run $B sync
+
+# 4.+5. boot reason and reset (= /opt/xperia/to-recovery)
+run $B devmem $IMEM_RR 32 $magic
+run $B devmem $PS_HOLD 32 0
+# Not reached if PS_HOLD works.
+run $B sleep 5
+echo "xperia-reset: PS_HOLD did not reset" >&2
+exit 1

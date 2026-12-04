@@ -1,0 +1,7 @@
+#!/bin/sh
+# Return to Server v02.1: arm the S1 recovery magic, sync, drop PS_HOLD.
+# Mainline's own reboot also works (PSCI returns, then PS_HOLD), but this path
+# is the one proven by v05..v09.
+sync
+devmem 0x0860065c 32 0x6f656d46
+devmem 0x004ab000 32 0

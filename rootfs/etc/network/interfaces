@@ -1,0 +1,12 @@
+# Xperia lab (suzu), v15. Only lo and the USB gadget link are managed by "networking";
+# wlan0 is brought up by the separate xperia-wifi service (/opt/xperia/wifi-up), so a
+# Wi-Fi failure can never fail "networking" (or anything that needs net).
+auto lo
+iface lo inet loopback
+
+auto usb0
+iface usb0 inet static
+    address 172.16.42.1/24
+    gateway 172.16.42.2
+    # ifupdown-ng defaults the gateway metric to 1; keep USB behind Wi-Fi (metric 10).
+    metric 100

@@ -1,0 +1,42 @@
+#!/sbin/openrc-run
+# Xperia lab notification LED (AMS AS3668 on BLSP2 I2C 0x42; CURR1 blue, CURR2 red, CURR3 green).
+# Loads leds-as3668 (probe zeroes all channels), then sets red/blue off and a steady low green.
+# Inert on kernels/DTBs without the led-controller@42 node (e.g. v17): it logs and returns success.
+# Brightness = AS3668 current register, 100 uA per step; DT caps: blue 120, red 50, green 80.
+description="Steady low green notification LED (Xperia lab, AS3668)"
+
+: ${LED_GREEN:=10}
+DT_NODE=/proc/device-tree/soc@0/i2c@7af6000/led-controller@42
+L=/sys/class/leds
+
+depend() {
+    after xperia-battery
+    keyword -timeout
+}
+
+set_led() {
+    # $1 = led name, $2 = brightness; verifies the readback (driver reads the chip's current register)
+    echo "$2" > "$L/$1/brightness" || return 1
+    [ "$(cat "$L/$1/brightness")" = "$2" ]
+}
+
+start() {
+    if [ ! -d "$DT_NODE" ]; then
+        einfo "No AS3668 node in the device tree: skipping"
+        return 0
+    fi
+    ebegin "Setting notification LED: green=$LED_GREEN, red/blue off"
+    modprobe leds-as3668 || { eend 1 "modprobe leds-as3668 failed"; return 1; }
+    i=0
+    while [ ! -e "$L/green:status/brightness" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+    set_led red:status 0 && set_led blue:status 0 && set_led green:status "$LED_GREEN"
+    eend $? "LED write/readback failed (see dmesg)"
+}
+
+stop() {
+    # Not called on xperia-reset reboots (no shutdown runlevel); manual stop turns the LED off.
+    [ -e "$L/green:status/brightness" ] || return 0
+    ebegin "Turning notification LED off"
+    set_led green:status 0
+    eend $?
+}

@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+# Xperia lab: bring up wlan0 with /opt/xperia/wifi-up (static address from /etc/conf.d/xperia-wifi,
+# DAD-checked, default route metric 10). Not needed by any other service.
+description="Wi-Fi (wlan0) for the Xperia lab"
+
+depend() {
+    after networking
+    use net
+}
+
+start() {
+    if [ ! -r /etc/wpa_supplicant/wpa_supplicant.conf ]; then
+        ewarn "no /etc/wpa_supplicant/wpa_supplicant.conf; skipping Wi-Fi"
+        return 0
+    fi
+    ebegin "Starting Wi-Fi (wifi-up)"
+    /opt/xperia/wifi-up > /run/wifi-up.log 2>&1
+    eend $? "wifi-up failed; see /run/wifi-up.log"
+}
+
+stop() {
+    ebegin "Stopping Wi-Fi"
+    [ -r /run/wpa_supplicant.wlan0.pid ] && kill "$(cat /run/wpa_supplicant.wlan0.pid)" 2>/dev/null
+    ip addr flush dev wlan0 2>/dev/null
+    ip link set wlan0 down 2>/dev/null
+    eend 0
+}

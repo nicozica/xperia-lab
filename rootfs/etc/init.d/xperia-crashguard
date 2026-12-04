@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+# Xperia lab crash guard: once the system has booted successfully (last service of the default runlevel),
+# arm the S1 recovery reason (oemF) in IMEM restart_reason, so that any UNPLANNED reset (panic=5 / oops=panic,
+# watchdog, hang + forced warm reset) boots Server v02.1 instead of S1's default for 0xABADBABE (its value at boot).
+# Planned reboots overwrite it: /opt/xperia/xperia-reset writes the planned reason (oemF, or 0x77665501 for a plain
+# reboot of a flashed system) immediately before PS_HOLD. Register 0x0860065c / value 0x6f656d46 = /opt/xperia/to-recovery
+# (verified in twrp-live.dts and both kernels' sources).
+description="Arm the recovery boot reason for unplanned resets (Xperia lab)"
+IMEM_RR=0x0860065c
+RR_RECOVERY=0x6f656d46
+
+depend() {
+    after *
+    keyword -timeout
+}
+
+start() {
+    ebegin "Arming recovery boot reason for unplanned resets (IMEM was $(/opt/xperia/busybox devmem $IMEM_RR 32))"
+    /opt/xperia/busybox devmem $IMEM_RR 32 $RR_RECOVERY
+    [ "$(/opt/xperia/busybox devmem $IMEM_RR 32)" = "0x6F656D46" ]
+    eend $? "IMEM readback mismatch"
+}
+
+stop() {
+    # Nothing to do: there is no OpenRC shutdown runlevel; xperia-reset writes the planned reason itself.
+    return 0
+}

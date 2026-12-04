@@ -1,0 +1,85 @@
+#!/opt/xperia/busybox sh
+# Temporary PID 1 for Alpine on suzu until OpenRC is installed (exec'd by the
+# initramfs via switch_root). Brings up usb0 (172.16.42.1/24, default route
+# via the host at 172.16.42.2), sshd (key-only, retried until the CRNG is ready)
+# Wi-Fi (static address via /opt/xperia/wifi-up, if a wpa_supplicant.conf exists)
+# and a one-shot NTP sync. Never exits. (stage2 v4, public revision)
+#
+# Security adjustment for publication (NOT tested on the device): the tested v4 started an
+# unauthenticated root telnetd on all interfaces if sshd kept failing for 180 s, and then brought
+# up Wi-Fi, which could expose that shell to the LAN. This revision never starts telnetd. If sshd
+# cannot start, it logs an emergency to kmsg, leaves Wi-Fi down and idles. Recover with a forced
+# restart into recovery, or boot with xperia.rescue=1 for the USB-only initramfs shell.
+B=/opt/xperia/busybox
+log() { echo "XPERIA_ALPINE_STAGE2 $*" > /dev/kmsg; }
+
+$B mount -t proc proc /proc
+$B mount -t sysfs sysfs /sys
+$B mkdir -p /dev/pts /dev/shm /run /tmp
+$B mount -t devpts devpts /dev/pts
+$B mount -t tmpfs -o mode=1777 tmpfs /dev/shm
+$B mount -t tmpfs -o mode=0755 tmpfs /run
+$B mount -t tmpfs -o mode=1777 tmpfs /tmp
+$B mount -o remount,rw /
+$B hostname -F /etc/hostname
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/opt/xperia
+log "stage2 start on $($B uname -r)"
+
+$B ip link set lo up
+for i in $($B seq 1 30); do
+    [ -d /sys/class/net/usb0 ] && break
+    $B sleep 1
+done
+$B ip addr add 172.16.42.1/24 dev usb0
+$B ip link set usb0 up
+$B ip route add default via 172.16.42.2
+log "usb0 up, default via 172.16.42.2"
+
+# sshd needs the CRNG. Without a hwrng it was ready only at ~77 s (v12a),
+# so retry for up to 180 s before giving up (no telnet fallback, see the header).
+/usr/sbin/ssh-keygen -A
+ok=0
+for i in $($B seq 1 36); do
+    if /usr/sbin/sshd; then
+        ok=1
+        break
+    fi
+    $B sleep 5
+done
+if [ $ok = 1 ]; then
+    log "sshd started (attempt $i)"
+else
+    log "EMERGENCY: sshd failed for 180 s; no remote shell. Wi-Fi left down. Use recovery or xperia.rescue=1 (USB)."
+fi
+
+# Wi-Fi at boot (v4): static address, DAD-checked, default route metric 10 (preferred over usb0).
+# Runs in the background so a Wi-Fi failure never delays or breaks the USB/ssh path.
+if [ $ok != 1 ]; then
+    log "Wi-Fi skipped (sshd not running)"
+elif [ -r /etc/wpa_supplicant/wpa_supplicant.conf ] && [ -x /opt/xperia/wifi-up ]; then
+    (
+        if /opt/xperia/wifi-up > /run/wifi-up.log 2>&1; then
+            log "Wi-Fi up (see /run/wifi-up.log)"
+        else
+            log "Wi-Fi FAILED (see /run/wifi-up.log); USB unaffected"
+        fi
+    ) &
+else
+    log "Wi-Fi skipped (no wpa_supplicant.conf or /opt/xperia/wifi-up)"
+fi
+
+# One-shot NTP (via Wi-Fi if up, else via the host NAT) (Alpine busybox ntpd), retried for 30 min.
+(
+    for i in $($B seq 1 60); do
+        if /usr/sbin/ntpd -n -q -p pool.ntp.org >/dev/null 2>&1; then
+            log "NTP sync OK: $($B date -u)"
+            exit 0
+        fi
+        $B sleep 30
+    done
+    log "NTP sync failed after 30 min"
+) &
+
+while true; do
+    $B sleep 3600
+done

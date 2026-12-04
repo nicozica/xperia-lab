@@ -1,0 +1,66 @@
+#!/bin/sh
+# Bring up wlan0 on the phone (Alpine) with a STATIC address (no DHCP).
+# Address, gateway and DNS come from /etc/conf.d/xperia-wifi (see rootfs/etc/conf.d/xperia-wifi).
+# Duplicate-address check (arping -D) after association and before assigning; aborts on any reply.
+# Wi-Fi default route (metric 10) is preferred over USB (metric 100); usb0 172.16.42.1 stays the management link.
+# Credentials only from /etc/wpa_supplicant/wpa_supplicant.conf (created with tools/wifi-cred-setup.sh).
+# Undo: kill $(cat /run/wpa_supplicant.wlan0.pid); ip addr flush dev wlan0; ip link set wlan0 down
+#
+# Publication note: the tested version had the lab's LAN values hard-coded. They were moved to
+# /etc/conf.d/xperia-wifi; the rest of the logic is unchanged. This exact file was not run on the phone.
+set -eu
+IF=wlan0
+PREFIX=24
+DNS2=1.1.1.1
+[ -r /etc/conf.d/xperia-wifi ] && . /etc/conf.d/xperia-wifi
+ADDR=${WIFI_ADDR:-}
+PREFIX=${WIFI_PREFIX:-$PREFIX}
+GW=${WIFI_GW:-}
+DNS1=${WIFI_DNS1:-$GW}
+DNS2=${WIFI_DNS2:-$DNS2}
+[ -n "$ADDR" ] && [ -n "$GW" ] || { echo "wifi-up: set WIFI_ADDR and WIFI_GW in /etc/conf.d/xperia-wifi" >&2; exit 1; }
+CONF=/etc/wpa_supplicant/wpa_supplicant.conf
+log() { echo "wifi-up: $*"; echo "XPERIA_WIFI $*" > /dev/kmsg 2>/dev/null || true; }
+abort() { log "ABORT: $*"; kill "$(cat /run/wpa_supplicant.$IF.pid 2>/dev/null)" 2>/dev/null || true; ip addr flush dev $IF; ip link set $IF down; exit 1; }
+
+[ -r "$CONF" ] || { log "no $CONF (run wifi-cred-setup.sh)"; exit 1; }
+command -v wpa_supplicant >/dev/null || { log "apk add wpa_supplicant"; exit 1; }
+for i in $(seq 1 30); do [ -d /sys/class/net/$IF ] && break; sleep 1; done
+[ -d /sys/class/net/$IF ] || { log "$IF missing (see dmesg | grep -i brcm)"; exit 1; }
+
+log "mac $(cat /sys/class/net/$IF/address)"
+ip addr flush dev $IF
+ip link set $IF up
+mkdir -p /run/wpa_supplicant
+if [ -r /run/wpa_supplicant.$IF.pid ] && kill -0 "$(cat /run/wpa_supplicant.$IF.pid)" 2>/dev/null; then
+    log "wpa_supplicant already running"
+else
+    wpa_supplicant -B -i $IF -D nl80211 -c "$CONF" -P /run/wpa_supplicant.$IF.pid
+fi
+
+st=""
+for i in $(seq 1 30); do
+    st=$(wpa_cli -i $IF status 2>/dev/null | sed -n 's/^wpa_state=//p')
+    [ "$st" = COMPLETED ] && break
+    sleep 1
+done
+log "wpa_state=$st"
+[ "$st" = COMPLETED ] || abort "not associated"
+
+# Duplicate address detection: only meaningful once associated. Decide on the reply count.
+out=$(arping -D -c 3 -w 4 -I $IF $ADDR 2>&1 || true)
+n=$(echo "$out" | sed -n 's/.*Received \([0-9]*\) response.*/\1/p' | head -1)
+log "arping -D $ADDR: ${n:-?} response(s)"
+[ "${n:-x}" = 0 ] || abort "$ADDR is in use or DAD inconclusive (${n:-no result})"
+
+ip addr add $ADDR/$PREFIX dev $IF
+# Prefer Wi-Fi: default via the LAN gateway at metric 10; USB default demoted to metric 100.
+if ip route show default dev usb0 2>/dev/null | grep -q .; then
+    ugw=$(ip route show default dev usb0 | sed -n 's/.*via \([0-9.]*\).*/\1/p' | head -1)
+    ip route del default dev usb0 2>/dev/null || true
+    [ -n "$ugw" ] && ip route add default via "$ugw" dev usb0 metric 100
+fi
+ip route replace default via $GW dev $IF metric 10
+printf 'nameserver %s\nnameserver %s\n' "$DNS1" "$DNS2" > /etc/resolv.conf
+log "addr $ADDR/$PREFIX gw $GW (metric 10), dns $DNS1 $DNS2"
+ip route show

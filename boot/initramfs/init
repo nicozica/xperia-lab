@@ -1,0 +1,84 @@
+#!/bin/busybox sh
+# Mainline v16 (PRODUCTION) init: find the Alpine rootfs on the eMMC partition whose GPT name
+# is "userdata", mount it and switch_root to /sbin/init (busybox init -> OpenRC).
+# stage2 rescue: cmdline xperia.stage2=1, or /sbin/init missing -> /opt/xperia/stage2.
+# Falls back to a v10-style initramfs rescue shell (usb0 172.16.42.1 + telnetd) if
+# the cmdline has xperia.rescue=1 or userdata cannot be found/mounted.
+B=/bin/busybox
+IMEM_RR=0x0860065c
+RR_RECOVERY=0x6f656d46   # "oemF": loire S1BOOT recovery magic (msm-poweroff.c)
+STAGE2=/opt/xperia/stage2
+log() { echo "XPERIA_MAINLINE_V16 $*" > /dev/kmsg; }
+
+$B mount -t proc proc /proc
+$B mount -t devtmpfs devtmpfs /dev
+$B mount -t sysfs sysfs /sys
+export PATH=/bin
+
+# PRODUCTION: no IMEM write at boot (development images armed oemF here, which would send every reset
+# of a flashed system to recovery). Boot reasons are written only by /opt/xperia/xperia-reset and to-recovery.
+log "init start"
+
+rescue() {
+    log "RESCUE: $*"
+    $B mkdir -p /dev/pts
+    $B mount -t devpts devpts /dev/pts
+    $B --install -s /bin
+    for i in $($B seq 1 30); do
+        [ -d /sys/class/net/usb0 ] && break
+        $B sleep 1
+    done
+    $B ip addr add 172.16.42.1/24 dev usb0
+    $B ip link set usb0 up
+    $B telnetd -l /bin/sh
+    log "rescue shell: usb0 172.16.42.1/24, telnetd started"
+    while true; do $B sleep 60; done
+}
+
+$B grep -qw 'xperia.rescue=1' /proc/cmdline && rescue "requested on cmdline"
+
+# Find the partition by GPT name, so partition renumbering does not matter.
+DEV=""
+for t in $($B seq 1 20); do
+    for u in /sys/class/block/*/uevent; do
+        if $B grep -qx 'PARTNAME=userdata' "$u"; then
+            DEV=$($B basename "$($B dirname "$u")")
+        fi
+    done
+    [ -n "$DEV" ] && break
+    $B sleep 1
+done
+[ -n "$DEV" ] || rescue "no partition with PARTNAME=userdata"
+log "userdata is /dev/$DEV"
+
+$B mount -t ext4 -o rw,noatime /dev/$DEV /newroot || rescue "mount /dev/$DEV failed"
+# Is $1 executable inside /newroot? Absolute symlinks (Alpine: /sbin/init -> /bin/busybox)
+# must be resolved inside /newroot, not against the initramfs.
+nr_exec() {
+    p=/newroot$1
+    for n in 1 2 3 4 5 6 7 8; do
+        [ -L "$p" ] || break
+        l=$($B readlink "$p")
+        case "$l" in
+            /*) p=/newroot$l ;;
+            *) p=$($B dirname "$p")/$l ;;
+        esac
+    done
+    [ -f "$p" ] && [ -x "$p" ]
+}
+
+TARGET=/sbin/init
+if $B grep -qw 'xperia.stage2=1' /proc/cmdline; then
+    TARGET=$STAGE2
+    log "stage2 requested on cmdline"
+elif ! nr_exec /sbin/init; then
+    TARGET=$STAGE2
+    log "/sbin/init missing, using stage2"
+fi
+nr_exec $TARGET || { $B umount /newroot; rescue "$TARGET missing"; }
+log "switch_root to $TARGET"
+
+$B umount /sys
+$B umount /proc
+$B mount -o move /dev /newroot/dev
+exec $B switch_root /newroot $TARGET

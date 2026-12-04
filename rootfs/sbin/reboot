@@ -1,0 +1,6 @@
+#!/bin/sh
+# Xperia lab reboot (v15d): run /opt/xperia/xperia-reset reboot detached (stopping sshd ends the ssh session).
+# No OpenRC shutdown runlevel, no busybox init reboot path. Arguments (e.g. -f) are ignored on purpose.
+echo "xperia: reboot via xperia-reset (ssh will drop)"
+setsid /opt/xperia/xperia-reset reboot </dev/null >/dev/null 2>&1 &
+exit 0
